@@ -30,7 +30,14 @@ public final class RabbitAdmin {
     private RabbitAdmin() {
     }
 
-    /** Глубина очереди ({@code messages} из Management API). */
+    /**
+     * Глубина очереди из Management API.
+     *
+     * <p>У очереди без собранной статистики поле {@code messages} отсутствует или равно null —
+     * тогда глубина восстанавливается из {@code messages_ready + messages_unacknowledged},
+     * а при их отсутствии считается нулём. Без этого {@code getInt} падает NPE
+     * на валидном ответе 200.</p>
+     */
     public static int depth(String queue) {
         Response response = given()
                 .baseUri(E2eConfig.rabbitManagementUrl())
@@ -40,7 +47,13 @@ public final class RabbitAdmin {
         if (response.getStatusCode() != 200) {
             throw new IllegalStateException("RabbitMQ Management API недоступен: " + response.asString());
         }
-        return response.jsonPath().getInt("messages");
+        Integer messages = response.jsonPath().get("messages");
+        if (messages != null) {
+            return messages;
+        }
+        Integer ready = response.jsonPath().get("messages_ready");
+        Integer unacknowledged = response.jsonPath().get("messages_unacknowledged");
+        return (ready == null ? 0 : ready) + (unacknowledged == null ? 0 : unacknowledged);
     }
 
     /**
