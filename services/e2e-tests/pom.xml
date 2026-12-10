@@ -95,10 +95,11 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-<!--                <configuration>-->
-<!--                    <skipTests>${skipE2eTests}</skipTests>-->
-<!--                    <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>-->
-<!--                </configuration>-->
+                <configuration>
+                    <!-- Набор требует поднятого стека: включается профилем -Pe2e-tests. -->
+                    <skipTests>${skipE2eTests}</skipTests>
+                    <failIfNoSpecifiedTests>false</failIfNoSpecifiedTests>
+                </configuration>
                 <dependencies>
                     <dependency>
                         <groupId>org.apache.maven.surefire</groupId>
@@ -109,4 +110,28 @@
             </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!--
+          Практика 7: вместо legacy-классов TC-21..TC-25 (им нужны ручные операции
+          с RabbitMQ) прогоняется свой TestNG-сьют — ровно пять сценариев
+          SC-001..SC-005 с тремя звеньями проверки.
+        -->
+        <profile>
+            <id>practice-7</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <suiteXmlFiles>
+                                <suiteXmlFile>src/test/resources/practice-7-suite.xml</suiteXmlFile>
+                            </suiteXmlFiles>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>
