@@ -42,7 +42,7 @@ public final class TestData {
 
     /** Имя держателя: только заглавные буквы и пробелы — паттерн CreateCardRequest. */
     public static String cardholderName() {
-        return "E2E USER " + letters(HOLDER.incrementAndGet());
+        return "TEST USER " + letters(HOLDER.incrementAndGet());
     }
 
     public static Instant now() {
