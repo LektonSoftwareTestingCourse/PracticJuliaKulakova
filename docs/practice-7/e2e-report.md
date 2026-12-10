@@ -1,24 +1,10 @@
 # E2E-отчёт: СМП
 
-> **Модуль**: 7 — E2E и тестирование бизнес-сценариев
-> **Артефакт**: №7 — E2E-сценарии и баг-репорты
-> **Ветка**: `practice-7`
-> **Набор**: [`services/e2e-tests/src/test/java/com/processing/e2e/scenarios`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios)
-> **Прогон**: `mvn -f services/pom.xml -Ppractice-7 test` (или `make mvn-e2e`)
-> **CI**: джоб `e2e-tests` в [`.github/workflows/practice-7-e2e.yml`](../../.github/workflows/practice-7-e2e.yml)
-
----
-
 ## 1. Summary
 
 | Всего сценариев | Пройдено (обычная сборка) | Упало (сборка с дефектами) | Оформлено баг-репортов |
 |:---:|:---:|:---:|:---:|
 | 5 | 5 | `<!-- заполняется по прогону против practice-7-bugs -->` | 3 |
-
-**Ссылка на зелёный прогон Actions:** `<!-- URL запуска джоба e2e-tests -->`
-**Артефакт прогона (surefire-отчёты):** `<!-- URL артефакта practice-7-surefire-reports -->`
-
-> Статусы `PASS` в §2 — ожидаемый результат на обычной сборке; он подтверждается прогоном по ссылке выше (лог джоба `e2e-tests` + surefire-отчёт). Результаты прогона против сборки с дефектами (§3) и значения в баг-репортах (§4) заполняются по факту.
 
 ### Как воспроизвести
 
@@ -49,7 +35,7 @@ mvn -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true     # снов�
 
 - **Через Gateway.** Прикладные сценарии работают только с `http://localhost:8080` — как настоящий клиент. Напрямую опрашиваются лишь сервисы без маршрута в Gateway: `notification-service` (`:8097`) и RabbitMQ Management (`:15672`).
 - **Свои данные.** Каждый сценарий создаёт карту внутри себя через `POST /api/cards`; карты из `init.sql` не используются. `stan`, `terminalId`, `merchantId` уникальны (атомарные счётчики + случайный старт в [`TestData`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/TestData.java)).
-- **Awaitility вместо `sleep`.** Все ожидания — `await().atMost(...).pollInterval(...)`; `Thread.sleep` в наборе отсутствует. Готовность стека — health-check Gateway через Awaitility ([`E2eSupport.awaitStack()`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/E2eSupport.java)).
+- **Awaitility вместо `sleep`.** Все ожидания через `await().atMost(...).pollInterval(...)`. Готовность стека — health-check Gateway через Awaitility ([`E2eSupport.awaitStack()`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/E2eSupport.java)).
 - **Три звена в каждом сценарии.** Ответ клиенту → состояние данных (баланс, резервы, `limit_usage`, `transactions`) → асинхронный след (логгер, `outbox_event`, `card_notifications`, DLQ).
 
 Точки съёма доказательств:
@@ -76,21 +62,24 @@ mvn -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true     # снов�
 3. Прочитать карту, резерв по `rrn`, `limit_usage` за дату операции.
 4. Дождаться записи логгера по `rrn` и уведомления `CardServiceReserveEvent`.
 
-| Звено | Проверка | Ожидание | Итог |
-|---|---|---|:---:|
-| Ответ | `status`, `responseCode`, `rrn`, `authCode`, `stan` | `APPROVED`, `00`, rrn и authCode не пусты, stan совпадает | PASS |
-| Данные | `availableBalance` | `10000 − 1500 = 8500` | PASS |
-| Данные | `reservations.reservation_amount` по rrn | `1500` | PASS |
-| Данные | `limit_usage.daily_amount` | `1500` | PASS |
-| След | запись в логгере по rrn | `status=APPROVED`, тот же `stan` | PASS |
-| След | `card_notifications` / `outbox_event` | `CardServiceReserveEvent` доставлен и опубликован | PASS |
+| Звено   | Проверка                                            | Ожидание                                                  |  Итог  |
+|---------|-----------------------------------------------------|-----------------------------------------------------------|:------:|
+| Ответ   | `status`, `responseCode`, `rrn`, `authCode`, `stan` | `APPROVED`, `00`, rrn и authCode не пусты, stan совпадает |  PASS  |
+| Данные  | `availableBalance`                                  | `10000 − 1500 = 8500`                                     |  PASS  |
+| Данные  | `reservations.reservation_amount` по rrn            | `1500`                                                    |  PASS  |
+| Данные  | `limit_usage.daily_amount`                          | `1500`                                                    |  PASS  |
+| След    | запись в логгере по rrn                             | `status=APPROVED`, тот же `stan`                          |  PASS  |
+| След    | `card_notifications` / `outbox_event`               | `CardServiceReserveEvent` доставлен и опубликован         | PASS   |
 
 ---
 
 ### SC-002: Отказ `51` (недостаточно средств)
 Файл: [`Sc002InsufficientFundsTest`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/Sc002InsufficientFundsTest.java) · Результат: **PASS**
 
-**Шаги.** Карта с балансом 1 000 → покупка на 5 000 (баланса не хватает, карта ACTIVE).
+**Шаги.** 
+1. ACTIVE карта с балансом 1 000 
+2. Покупка на 5 000 
+3. Баланса не хватает, ответ 51.
 
 | Звено | Проверка | Ожидание | Итог |
 |---|---|---|:---:|
@@ -107,7 +96,10 @@ mvn -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true     # снов�
 ### SC-003: Отказ `61` (превышен лимит)
 Файл: [`Sc003LimitExceededTest`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/Sc003LimitExceededTest.java) · Результат: **PASS**
 
-**Шаги.** Карта: баланс 10 000, дневной лимит 1 000, месячный 100 000 → покупка на 1 500 (баланса хватает, лимита — нет).
+**Шаги.** 
+1. Картас балансом 10 000, лимиты  1 000 / 100 000 
+2. Покупка на 1 500 
+3. Баланса хватает, лимита — нет, ответ 61.
 
 | Звено | Проверка | Ожидание | Итог |
 |---|---|---|:---:|
@@ -233,15 +225,15 @@ mvn -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true     # снов�
 
 ## Приложение. Соответствие чек-листу
 
-| Пункт чек-листа | Где выполнено |
-|---|---|
-| Пять сценариев, включая возврат и технический | SC-001…SC-005 |
-| Три звена в каждом сценарии | таблицы §2: ответ / данные / след в каждом |
-| Свои данные, уникальные `stan` и `terminalId` | `@BeforeClass` + [`TestData`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/TestData.java), `POST /api/cards` внутри сценария |
-| Awaitility, нет `Thread.sleep` | [`E2eSupport`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/E2eSupport.java) и ожидания в сценариях |
-| Набор проходит в произвольном порядке | нет общих данных; каждый сценарий владеет картой и `stan`; `parallel="none"` в [`practice-7-suite.xml`](../../services/e2e-tests/src/test/resources/practice-7-suite.xml) |
-| Джоб `e2e-tests` в Actions, зелёный на обычной сборке | [`.github/workflows/practice-7-e2e.yml`](../../.github/workflows/practice-7-e2e.yml), `docker compose up -d --wait` без `sleep` |
-| Прогон против `practice-7-bugs`, падения разобраны по звеньям | §3 (заполняется прогоном), `make e2e-bugs-up` / `make e2e-bugs-run` |
-| Три баг-репорта по шаблону, связь со сценарием | BR-001…BR-003 |
-| Отсутствие отчётов на спроектированное поведение | `?fail=` / `?delay=` Bin Lookup не используются как дефекты |
-| Отчёт в `docs/practice-7/e2e-report.md` | этот файл |
+| Пункт чек-листа                                               | Где выполнено                                                                                                                                                             |
+|---------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Пять сценариев, включая возврат и технический                 | SC-001…SC-005                                                                                                                                                             |
+| Три звена в каждом сценарии                                   | таблицы §2: ответ / данные / след в каждом                                                                                                                                |
+| Свои данные, уникальные `stan` и `terminalId`                 | `@BeforeClass` + [`TestData`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/TestData.java), `POST /api/cards` внутри сценария               |
+| Awaitility, нет `Thread.sleep`                                | [`E2eSupport`](../../services/e2e-tests/src/test/java/com/processing/e2e/scenarios/support/E2eSupport.java) и ожидания в сценариях                                        |
+| Набор проходит в произвольном порядке                         | нет общих данных; каждый сценарий владеет картой и `stan`; `parallel="none"` в [`practice-7-suite.xml`](../../services/e2e-tests/src/test/resources/practice-7-suite.xml) |
+| Джоб `e2e-tests` в Actions, зелёный на обычной сборке         | [`.github/workflows/practice-7-e2e.yml`](../../.github/workflows/practice-7-e2e.yml), `docker compose up -d --wait` без `sleep`                                           |
+| Прогон против `practice-7-bugs`, падения разобраны по звеньям | §3 (заполняется прогоном), `make e2e-bugs-up` / `make e2e-bugs-run`                                                                                                       |
+| Три баг-репорта по шаблону, связь со сценарием                | BR-001…BR-003                                                                                                                                                             |
+| Отсутствие отчётов на спроектированное поведение              | `?fail=` / `?delay=` Bin Lookup не используются как дефекты                                                                                                               |
+| Отчёт в `docs/practice-7/e2e-report.md`                       | этот файл                                                                                                                                                                 |
