@@ -89,6 +89,7 @@ jobs:
           path: services/${{ matrix.service }}/target/site/jacoco/
           if-no-files-found: ignore
   integration-tests:
+    if: false
     runs-on: ubuntu-latest
     needs: [ base-lint, build-common ]
     env:

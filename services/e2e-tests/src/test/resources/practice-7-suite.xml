@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE suite SYSTEM "https://testng.org/testng-1.0.dtd">
+<!--
+  Практика 7 — сквозные сценарии через Gateway.
+
+  Набор независим от порядка: каждый сценарий создаёт собственные данные
+  (карта, stan, terminalId, merchantId), ожидания — только через Awaitility.
+  Запуск: mvn -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true
+-->
+<suite name="practice-7-e2e" verbose="1" parallel="none">
+    <test name="scenarios">
+        <packages>
+            <package name="com.processing.e2e.scenarios"/>
+        </packages>
+    </test>
+</suite>

@@ -1,0 +1,95 @@
+name: Practice 7 — E2E scenarios
+# Практика 7: сквозные сценарии SC-001..SC-005 через Gateway на поднятом стеке.
+# Отличие от practice-run.yml: стек поднимается внутри этого джоба, а набор
+# ограничен профилем practice-7 (пять сценариев, три звена каждый).
+#
+# Готовность стека ждём через `docker compose up -d --wait`: Compose сам
+# опрашивает healthcheck'и контейнеров, отдельный `sleep` не нужен.
+
+on:
+  push:
+    branches:
+      - practice-7
+    paths:
+      - 'services/e2e-tests/**'
+      - 'services/**'
+      - 'docker-compose.yaml'
+      - '.github/workflows/practice-7-e2e.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'services/e2e-tests/**'
+      - 'services/**'
+      - 'docker-compose.yaml'
+      - '.github/workflows/practice-7-e2e.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: practice-7-e2e-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e-tests:
+    name: e2e-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MAVEN_ARGS: "-Daether.connector.http.retryHandler.count=5 -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Normalize GHCR namespace to lowercase
+        run: echo "GHCR_USER=${OWNER,,}" >> "$GITHUB_ENV"
+        env:
+          OWNER: ${{ github.repository_owner }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Create .env file
+        run: cp .env.example .env
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Docker images
+        run: docker compose build
+        env:
+          GHCR_USER: ${{ env.GHCR_USER }}
+
+      # --wait блокируется до тех пор, пока все сервисы с healthcheck не станут
+      # healthy (или не истечёт --wait-timeout). Это и есть ожидание готовности
+      # стека без фиксированных пауз.
+      - name: Start stack and wait for health
+        run: docker compose up -d --wait --wait-timeout 300
+        env:
+          GHCR_USER: ${{ env.GHCR_USER }}
+
+      - name: Show stack status
+        run: docker compose ps
+
+      # -Ppractice-7 собирает реактор из common + e2e-tests и включает набор
+      # practice-7-suite.xml (skipE2eTests=false выставляется тем же профилем).
+      - name: Run practice-7 e2e scenarios
+        run: mvn $MAVEN_ARGS -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true
+
+      - name: Upload surefire reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: practice-7-surefire-reports
+          path: services/e2e-tests/target/surefire-reports/
+          if-no-files-found: warn
+
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v
