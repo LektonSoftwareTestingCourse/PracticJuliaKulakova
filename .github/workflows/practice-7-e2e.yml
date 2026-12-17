@@ -1,20 +1,17 @@
+
 name: Practice 7 — E2E scenarios
-# Практика 7: сквозные сценарии SC-001..SC-005 через Gateway на поднятом стеке.
-# Отличие от practice-run.yml: стек поднимается внутри этого джоба, а набор
-# ограничен профилем practice-7 (пять сценариев, три звена каждый).
-#
-# Готовность стека ждём через `docker compose up -d --wait`: Compose сам
-# опрашивает healthcheck'и контейнеров, отдельный `sleep` не нужен.
 
 on:
   push:
     branches:
       - practice-7
+      - practice-8
     paths:
       - 'services/e2e-tests/**'
       - 'services/**'
       - 'docker-compose.yaml'
       - '.github/workflows/practice-7-e2e.yml'
+
   pull_request:
     branches: [ main ]
     paths:
@@ -22,6 +19,7 @@ on:
       - 'services/**'
       - 'docker-compose.yaml'
       - '.github/workflows/practice-7-e2e.yml'
+
   workflow_dispatch:
 
 concurrency:
@@ -33,8 +31,10 @@ jobs:
     name: e2e-tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
+
     env:
       MAVEN_ARGS: "-Daether.connector.http.retryHandler.count=5 -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,9 +62,6 @@ jobs:
         env:
           GHCR_USER: ${{ env.GHCR_USER }}
 
-      # --wait блокируется до тех пор, пока все сервисы с healthcheck не станут
-      # healthy (или не истечёт --wait-timeout). Это и есть ожидание готовности
-      # стека без фиксированных пауз.
       - name: Start stack and wait for health
         run: docker compose up -d --wait --wait-timeout 300
         env:
@@ -73,11 +70,11 @@ jobs:
       - name: Show stack status
         run: docker compose ps
 
-      # -Ppractice-7 собирает реактор из common + e2e-tests и включает набор
-      # practice-7-suite.xml (skipE2eTests=false выставляется тем же профилем).
+      # Запуск пяти E2E-сценариев практики 7
       - name: Run practice-7 e2e scenarios
         run: mvn $MAVEN_ARGS -f services/pom.xml -Ppractice-7 test -Dcheckstyle.skip=true
 
+      # Публикация исходных отчетов Surefire
       - name: Upload surefire reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -85,6 +82,85 @@ jobs:
           name: practice-7-surefire-reports
           path: services/e2e-tests/target/surefire-reports/
           if-no-files-found: warn
+
+      # Allure: проверка наличия результатов
+      - name: Check E2E Allure results
+        id: allure-results
+        if: always()
+        shell: bash
+        run: |
+          if compgen -G "services/e2e-tests/target/allure-results/*-result.json" > /dev/null; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "No E2E Allure test results"
+          fi
+
+      # Allure: восстановление истории
+      - name: Restore E2E Allure history
+        if: always() && steps.allure-results.outputs.available == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: services/e2e-tests/target/allure-results/history
+          key: allure-e2e-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            allure-e2e-${{ github.ref_name }}-
+
+      # Allure: информация о текущем CI-прогоне
+      - name: Create E2E Allure executor information
+        if: always() && steps.allure-results.outputs.available == 'true'
+        shell: bash
+        run: |
+          cat > services/e2e-tests/target/allure-results/executor.json <<EOF
+          {
+            "name": "GitHub Actions",
+            "type": "github",
+            "buildOrder": ${{ github.run_number }},
+            "buildName": "E2E Run #${{ github.run_number }}",
+            "buildUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "reportName": "Allure - E2E tests"
+          }
+          EOF
+
+      # Allure: генерация HTML-отчета
+      - name: Generate E2E Allure report
+        id: allure-report
+        if: always() && steps.allure-results.outputs.available == 'true'
+        run: mvn -f services/e2e-tests/pom.xml allure:report
+
+      # Allure: публикация HTML-отчета
+      - name: Upload E2E Allure report
+        if: always() && steps.allure-report.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report-e2e
+          path: services/e2e-tests/target/site/allure-maven-plugin/
+          if-no-files-found: error
+
+      # Allure: подготовка истории для следующего прогона
+      - name: Prepare E2E Allure history
+        id: allure-history
+        if: always() && steps.allure-report.outcome == 'success'
+        shell: bash
+        run: |
+          REPORT="services/e2e-tests/target/site/allure-maven-plugin"
+          RESULTS="services/e2e-tests/target/allure-results"
+
+          if [ -d "$REPORT/history" ]; then
+            mkdir -p "$RESULTS/history"
+            cp -r "$REPORT/history/." "$RESULTS/history/"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Allure: сохранение истории
+      - name: Save E2E Allure history
+        if: always() && steps.allure-history.outputs.available == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: services/e2e-tests/target/allure-results/history
+          key: allure-e2e-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Show service logs on failure
         if: failure()
