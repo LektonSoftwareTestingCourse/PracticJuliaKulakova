@@ -27,8 +27,28 @@ public class GatewayClient {
     }
 
     public AuthorizationResponse sendToGateway(AuthorizationRequest tx) {
-        return rest.post().uri(gatewayUrl + "/api/transactions").body(tx)
-                .retrieve().body(AuthorizationResponse.class);
+        long start = System.nanoTime();
+        String code = "ERROR";
+
+        try {
+            AuthorizationResponse response = rest.post()
+                    .uri(gatewayUrl + "/api/transactions")
+                    .body(tx)
+                    .retrieve()
+                    .body(AuthorizationResponse.class);
+
+            if (response != null) {
+                code = response.responseCode();
+            }
+
+            return response;
+        } finally {
+            double latencyMs = (System.nanoTime() - start) / 1_000_000.0;
+
+            System.out.printf(java.util.Locale.US,
+                    "LOAD_METRIC time=%s stan=%s code=%s latency_ms=%.3f%n",
+                    java.time.Instant.now(), tx.stan(), code, latencyMs);
+        }
     }
 
     public List<CardModel> getCardsFromCardManager(CardModelStatus status, int amount) {
