@@ -119,6 +119,7 @@
         <profile>
             <id>e2e-tests</id>
             <modules>
+                <module>common</module>
                 <module>e2e-tests</module>
             </modules>
             <properties>
@@ -171,6 +172,18 @@
                 <module>common</module>
                 <module>transaction-logger</module>
             </modules>
+        </profile>
+
+        <!-- Практика 7: набор e2e-сценариев SC-001..SC-005 через Gateway. -->
+        <profile>
+            <id>practice-7</id>
+            <modules>
+                <module>common</module>
+                <module>e2e-tests</module>
+            </modules>
+            <properties>
+                <skipE2eTests>false</skipE2eTests>
+            </properties>
         </profile>
 
         <profile>

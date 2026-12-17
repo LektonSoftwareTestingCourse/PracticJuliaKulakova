@@ -95,6 +95,22 @@ mvn-test:
 mvn-lint:
 	$(MVN) checkstyle:check
 
+# Практика 7: сквозные сценарии SC-001..SC-005 на поднятом стеке.
+mvn-e2e:
+	$(MVN) -Ppractice-7 test -Dcheckstyle.skip=true
+
+# Практика 7, часть В: прогон против сборки с внесёнными дефектами.
+e2e-bugs-up:
+	$(DOCKER_COMPOSE) down -v
+	$(DOCKER_COMPOSE) -f docker-compose.yaml -f docker-compose.practice-7-bugs.yml up -d --wait --wait-timeout 300
+
+e2e-bugs-run:
+	$(MVN) -Ppractice-7 test -Dcheckstyle.skip=true || true
+
+e2e-restore:
+	$(DOCKER_COMPOSE) down -v
+	$(DOCKER_COMPOSE) up -d --wait --wait-timeout 300
+
 mvn-service:
 	$(MVN) -P$(SERVICE) package
 
