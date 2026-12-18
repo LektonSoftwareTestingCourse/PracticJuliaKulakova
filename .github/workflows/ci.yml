@@ -1,15 +1,6 @@
+
 name: CI Pipeline
-# Каждый студент работает в своём отдельном репозитории (Practic{Имя}{Фамилия}).
-# Это ЛЁГКИЙ пайплайн: он гоняется на каждый push и проверяет только линтеры,
-# компиляцию Java-модулей и сборку frontend. Секреты и вход в registry не требуются.
-#
-# Тяжёлые проверки (docker build + smoke/e2e/load-smoke) вынесены в
-# practice-run.yml и запускаются вручную через workflow_dispatch — см.
-# docs/submission-guide.md. Так мы не расходуем Actions-минуты на docker-сборку
-# при каждом коммите.
-#
-# Студенческие тесты не предназначены для слияния в main эталонного репозитория.
-# PR — только для инфраструктурных изменений от преподавателей в эталонном репозитории.
+
 on:
   push:
     branches:
@@ -20,6 +11,7 @@ on:
       - '**/*.md'
       - '**/*.puml'
       - '**/*.png'
+
   pull_request:
     branches: [ main ]
     paths:
@@ -32,55 +24,81 @@ on:
       - 'scripts/smoke-test.ps1'
       - 'scripts/load-smoke.sh'
       - 'tz/**'
-# Отменяем предыдущие незавершённые прогоны в том же репозитории/ветке.
+
+  workflow_dispatch:
+
 concurrency:
   group: ci-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   base-lint:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Run pre-commit hooks
         uses: pre-commit/action@v3.0.1
+
   build-common:
     runs-on: ubuntu-latest
     needs: base-lint
+
     env:
       MAVEN_ARGS: "-Daether.connector.http.retryHandler.count=5 -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503"
+
     steps:
       - uses: actions/checkout@v4
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+
       - name: Build common module
         run: mvn -f services/pom.xml -P common -pl common -am package
+
   java-services:
     runs-on: ubuntu-latest
     needs: [ base-lint, build-common ]
+
     env:
       MAVEN_ARGS: "-Daether.connector.http.retryHandler.count=5 -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503"
+
     strategy:
+      fail-fast: false
       matrix:
-        service: [ gateway, switch, authorization, card-management, terminal-simulator, merchant-acquirer, transaction-logger ]
+        service:
+          - gateway
+          - switch
+          - authorization
+          - card-management
+          - terminal-simulator
+          - merchant-acquirer
+          - transaction-logger
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+
       - name: Run java linter
         run: mvn $MAVEN_ARGS -f services/pom.xml -P${{ matrix.service }} checkstyle:check
-      # verify запускает unit-тесты, JaCoCo-отчёты и Quality Gate (switch: branch >= 70%)
+
       - name: Build and test services
-        run: mvn -f services/pom.xml -P${{ matrix.service }} verify -Dcheckstyle.skip=true
+        run: mvn $MAVEN_ARGS -f services/pom.xml -P${{ matrix.service }} verify -Dcheckstyle.skip=true
+
+      # JaCoCo: публикация отчета покрытия
       - name: Upload JaCoCo report
         if: always()
         uses: actions/upload-artifact@v4
@@ -88,25 +106,164 @@ jobs:
           name: jacoco-report-${{ matrix.service }}
           path: services/${{ matrix.service }}/target/site/jacoco/
           if-no-files-found: ignore
+
+      # Allure: проверка наличия результатов тестирования
+      - name: Check Allure results
+        id: allure-results
+        if: always()
+        shell: bash
+        run: |
+          MODULE="services/${{ matrix.service }}"
+
+          if compgen -G "$MODULE/target/allure-results/*-result.json" > /dev/null; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "No Allure test results for $MODULE"
+          fi
+
+      # Allure: восстановление истории предыдущего прогона
+      - name: Restore Allure history
+        if: always() && steps.allure-results.outputs.available == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: services/${{ matrix.service }}/target/allure-results/history
+          key: allure-${{ matrix.service }}-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            allure-${{ matrix.service }}-${{ github.ref_name }}-
+
+      # Allure: информация о текущем CI-прогоне
+      - name: Create Allure executor information
+        if: always() && steps.allure-results.outputs.available == 'true'
+        shell: bash
+        run: |
+          MODULE="services/${{ matrix.service }}"
+
+          cat > "$MODULE/target/allure-results/executor.json" <<EOF
+          {
+            "name": "GitHub Actions",
+            "type": "github",
+            "buildOrder": ${{ github.run_number }},
+            "buildName": "CI Run #${{ github.run_number }}",
+            "buildUrl": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}",
+            "reportName": "Allure - ${{ matrix.service }}"
+          }
+          EOF
+
+      # Allure: генерация HTML-отчета
+      - name: Generate Allure report
+        id: allure-report
+        if: always() && steps.allure-results.outputs.available == 'true'
+        run: |
+          mvn -f services/${{ matrix.service }}/pom.xml allure:report
+
+      # Allure: публикация HTML-отчета
+      - name: Upload Allure report
+        if: always() && steps.allure-report.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report-${{ matrix.service }}
+          path: services/${{ matrix.service }}/target/site/allure-maven-plugin/
+          if-no-files-found: error
+
+      # Allure: подготовка истории для следующего запуска
+      - name: Prepare Allure history
+        id: allure-history
+        if: always() && steps.allure-report.outcome == 'success'
+        shell: bash
+        run: |
+          MODULE="services/${{ matrix.service }}"
+          REPORT="$MODULE/target/site/allure-maven-plugin"
+          RESULTS="$MODULE/target/allure-results"
+
+          if [ -d "$REPORT/history" ]; then
+            mkdir -p "$RESULTS/history"
+            cp -r "$REPORT/history/." "$RESULTS/history/"
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Allure: сохранение истории
+      - name: Save Allure history
+        if: always() && steps.allure-history.outputs.available == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: services/${{ matrix.service }}/target/allure-results/history
+          key: allure-${{ matrix.service }}-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # JaCoCo: расчет покрытия ветвлений
+      - name: Branch coverage summary
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import xml.etree.ElementTree as ET
+
+          module = "${{ matrix.service }}"
+          path = pathlib.Path(
+              f"services/{module}/target/site/jacoco/jacoco.xml"
+          )
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write(f"## JaCoCo - {module}\n\n")
+              out.write(f"CI run: #{os.environ['GITHUB_RUN_NUMBER']}\n\n")
+
+              if not path.exists():
+                  out.write("Coverage report is unavailable.\n")
+              else:
+                  root = ET.parse(path).getroot()
+                  counter = root.find("./counter[@type='BRANCH']")
+
+                  if counter is None:
+                      out.write("No measurable branches.\n")
+                  else:
+                      missed = int(counter.attrib["missed"])
+                      covered = int(counter.attrib["covered"])
+                      total = missed + covered
+
+                      if total:
+                          coverage = 100 * covered / total
+
+                          out.write("| Metric | Value |\n")
+                          out.write("|---|---:|\n")
+                          out.write(f"| Covered branches | {covered} |\n")
+                          out.write(f"| Missed branches | {missed} |\n")
+                          out.write(f"| Total branches | {total} |\n")
+                          out.write(f"| Branch coverage | {coverage:.2f}% |\n")
+
+                          print(f"{module}: {coverage:.2f}% branch coverage")
+                      else:
+                          out.write("No measurable branches.\n")
+          PY
+
   integration-tests:
     if: false
     runs-on: ubuntu-latest
     needs: [ base-lint, build-common ]
+
     env:
       MAVEN_ARGS: "-Daether.connector.http.retryHandler.count=5 -Daether.connector.http.retryHandler.serviceUnavailable=429,502,503"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
           java-version: '21'
           distribution: 'temurin'
           cache: 'maven'
+
       - name: Run integration tests (first pass)
         run: mvn -f services/pom.xml -Pintegration-tests verify -Dcheckstyle.skip=true
+
       - name: Run integration tests (second pass)
         run: mvn -f services/pom.xml -Pintegration-tests verify -Dcheckstyle.skip=true
+
       - name: Upload failsafe reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -115,22 +272,28 @@ jobs:
           path: |
             services/**/target/failsafe-reports/
           if-no-files-found: ignore
+
   frontend-dashboard:
     runs-on: ubuntu-latest
     needs: base-lint
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+
       - name: Install dependencies
         working-directory: ./services/dashboard
         run: npm install
+
       - name: Run ESLint
         working-directory: ./services/dashboard
         run: npm run lint
+
       - name: Build frontend application
         working-directory: ./services/dashboard
         run: npm run build
